@@ -13,6 +13,7 @@ import 'package:vidbee_flutter/features/download/add_url_dialog.dart';
 import 'package:vidbee_flutter/main.dart';
 
 const _shareChannel = MethodChannel('com.vidbee.share');
+const _quickActionChannel = MethodChannel('com.vidbee.quick_action');
 const _downloadPath = '/tmp/vidbee-share-test';
 const _format = VideoFormat(
   formatId: 'test',
@@ -33,11 +34,13 @@ Finder get _advancedDialog => find.byWidgetPredicate(
 void main() {
   final binding = TestWidgetsFlutterBinding.ensureInitialized();
   late List<String> pendingShares;
+  late List<String> pendingQuickActions;
   late _FakeDownloads downloads;
   late _FakeExtractor extractor;
 
   setUp(() {
     pendingShares = [];
+    pendingQuickActions = [];
     downloads = _FakeDownloads();
     extractor = _FakeExtractor();
     SharedPreferences.setMockInitialValues({
@@ -52,6 +55,14 @@ void main() {
       pendingShares.clear();
       return texts;
     });
+    binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      _quickActionChannel, (call) async {
+        expect(call.method, 'takePasteDownloads');
+        final texts = List.of(pendingQuickActions);
+        pendingQuickActions.clear();
+        return texts;
+      },
+    );
   });
 
   tearDown(() {
@@ -59,6 +70,7 @@ void main() {
       _shareChannel,
       null,
     );
+    binding.defaultBinaryMessenger.setMockMethodCallHandler(_quickActionChannel, null);
   });
 
   Future<void> pumpApp(WidgetTester tester, {BackgroundDownloadService? background}) async {
@@ -216,6 +228,44 @@ void main() {
     await tester.pumpAndSettle();
     expect(downloads.tasks.single.url, url);
     expect(calls, ['start', 'stop']);
+  });
+
+  Future<void> notifyQuickAction(String text) async {
+    pendingQuickActions.add(text);
+    await binding.defaultBinaryMessenger.handlePlatformMessage(
+      _quickActionChannel.name,
+      const StandardMethodCodec().encodeMethodCall(
+        const MethodCall('pasteDownloadReceived'),
+      ),
+      (_) {},
+    );
+  }
+
+  testWidgets('cold launcher shortcut starts exactly one download', (tester) async {
+    const url = 'https://example.com/shortcut';
+    pendingQuickActions.add('Copied video: $url');
+    await pumpApp(tester);
+    await tester.pumpAndSettle();
+    expect(extractor.requests, [url]);
+    expect(downloads.tasks.single.url, url);
+    expect(_advancedDialog, findsNothing);
+  });
+
+  testWidgets('warm launcher shortcut replaces old draft and ignores invalid clipboard', (tester) async {
+    await pumpApp(tester);
+    final field = find.byKey(const ValueKey('quick-download-url'));
+    await tester.enterText(field, 'https://example.com/old');
+    await notifyQuickAction('Not a link');
+    await tester.pumpAndSettle();
+    expect(tester.widget<TextField>(field).controller!.text, isEmpty);
+    expect(extractor.requests, isEmpty);
+    await tester.enterText(field, 'https://example.com/old');
+    const url = 'https://example.com/new';
+    await notifyQuickAction('Copied video: $url');
+    await tester.pumpAndSettle();
+    expect(extractor.requests, [url]);
+    expect(downloads.tasks.single.url, url);
+    expect(_advancedDialog, findsNothing);
   });
 
   testWidgets('non-link text shows a message without opening a dialog', (
