@@ -1,4 +1,5 @@
 // 添加 URL 对话框
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -154,10 +155,11 @@ class _AddUrlDialogState extends ConsumerState<AddUrlDialog>
           key: const ValueKey('quick-download-url'),
           controller: _urlController,
           enabled: !_quickBusy,
-          keyboardType: TextInputType.url,
+          keyboardType: TextInputType.text,
           textInputAction: TextInputAction.go,
           autocorrect: false,
-          enableSuggestions: false,
+          enableSuggestions: true,
+          onTap: _offerCopiedUrl,
           maxLines: 1,
           onChanged: (_) => _invalidateParsedResultIfNeeded(),
           onSubmitted: (_) => _quickDownload(),
@@ -197,6 +199,23 @@ class _AddUrlDialogState extends ConsumerState<AddUrlDialog>
     );
   }
 
+  Future<void> _offerCopiedUrl() async {
+    if (_quickBusy || _urlController.text.isNotEmpty) return;
+    try {
+      final data = await Clipboard.getData(Clipboard.kTextPlain);
+      if (!mounted || _quickBusy || _urlController.text.isNotEmpty) return;
+      final url = extractVideoUrl(data?.text ?? '');
+      if (url == null) return;
+      _urlController.value = TextEditingValue(
+        text: url,
+        selection: TextSelection.collapsed(offset: url.length),
+      );
+      _invalidateParsedResultIfNeeded();
+    } catch (error) {
+      AppLogger.debug('Clipboard suggestion unavailable: $error');
+    }
+  }
+
   Future<void> _pasteQuickUrl() async {
     final data = await Clipboard.getData(Clipboard.kTextPlain);
     if (!mounted || _quickBusy || data?.text == null) return;
@@ -212,14 +231,24 @@ class _AddUrlDialogState extends ConsumerState<AddUrlDialog>
 
   Future<void> _quickDownload() async {
     if (_quickBusy || _urlController.text.trim().isEmpty) return;
+    final background = ref.read(backgroundDownloadServiceProvider);
+    final lease = 'quick-parse-${identityHashCode(this)}';
     FocusScope.of(context).unfocus();
     setState(() {
       _quickBusy = true;
       _clearParsedResult();
     });
+    StreamSubscription<void>? timeout;
+    var timedOut = false;
     try {
-      await _parseUrl();
+      // Start while the user is still in the app; downloads use the same
+      // service, so its wake lock is retained through the queue handoff.
+      timeout = background.timeouts.listen((_) => timedOut = true);
+      await background.acquire(lease);
       if (!mounted) return;
+      if (!await _ensureStoragePermission() || !mounted || timedOut) return;
+      await _parseUrl();
+      if (!mounted || timedOut) return;
       final videoInfo = _videoInfo;
       if (videoInfo != null) {
         await _startDownload(videoInfo, _selectedFormat);
@@ -231,6 +260,12 @@ class _AddUrlDialogState extends ConsumerState<AddUrlDialog>
         SnackBar(content: Text(AppLocalizations.of(context)!.downloadFailed)),
       );
     } finally {
+      await timeout?.cancel();
+      try {
+        await background.release(lease);
+      } catch (error, stackTrace) {
+        AppLogger.error('Quick preparation cleanup failed', error, stackTrace);
+      }
       if (mounted) {
         setState(() {
           _quickBusy = false;
@@ -602,31 +637,33 @@ class _AddUrlDialogState extends ConsumerState<AddUrlDialog>
     }
   }
 
+  Future<bool> _ensureStoragePermission() async {
+    final hasPermission =
+        await PermissionHelper.checkManageExternalStoragePermission();
+    if (!mounted) return false;
+    if (hasPermission) return true;
+    final loc = AppLocalizations.of(context)!;
+    await PermissionHelper.showPermissionDialog(
+      context,
+      title: loc.needStoragePermission,
+      message: loc.storagePermissionMessage,
+      onGranted: () async {
+        await PermissionHelper.openManageExternalStorageSettings();
+      },
+    );
+    return false;
+  }
+
   Future<void> _enqueueDownload(
     VideoInfo videoInfo,
     VideoFormat? selectedFormat,
   ) async {
     final isAudioOnly = _isAudioOnly;
-    // 先检查是否有管理存储权限
-    final hasPermission =
-        await PermissionHelper.checkManageExternalStoragePermission();
-    if (!mounted ||
+    if (!await _ensureStoragePermission() ||
+        !mounted ||
         _videoInfo != videoInfo ||
         _selectedFormat != selectedFormat ||
         _isAudioOnly != isAudioOnly) {
-      return;
-    }
-    if (!hasPermission) {
-      final loc = AppLocalizations.of(context)!;
-      // 如果没有权限，提示用户去设置
-      await PermissionHelper.showPermissionDialog(
-        context,
-        title: loc.needStoragePermission,
-        message: loc.storagePermissionMessage,
-        onGranted: () async {
-          await PermissionHelper.openManageExternalStorageSettings();
-        },
-      );
       return;
     }
 
