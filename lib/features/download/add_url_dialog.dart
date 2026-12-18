@@ -44,43 +44,59 @@ class _AddUrlDialogState extends ConsumerState<AddUrlDialog>
   String? _parsedUrl;
 
   bool _shortcutScheduled = false;
+  bool _handlingQuickAction = false;
+  static const _shareReturnChannel = MethodChannel('com.vidbee.share_return');
 
   @override
   void initState() {
     super.initState();
     if (widget.inline) {
-      ref.listenManual<String?>(quickPasteRequestProvider, (_, request) {
+      ref.listenManual<QuickDownloadRequest?>(quickPasteRequestProvider, (_, request) {
         if (request != null) _scheduleQuickAction();
       }, fireImmediately: true);
     }
   }
 
   void _scheduleQuickAction() {
-    if (_shortcutScheduled || !widget.inline || _quickBusy) return;
+    if (_shortcutScheduled || _handlingQuickAction || !widget.inline || _quickBusy) return;
     _shortcutScheduled = true;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _shortcutScheduled = false;
-      if (!mounted || _quickBusy) return;
+      if (!mounted || _quickBusy || _handlingQuickAction) return;
       final request = ref.read(quickPasteRequestProvider);
       if (request == null) return;
-      ref.read(quickPasteRequestProvider.notifier).state = null;
+      _handlingQuickAction = true;
       FocusScope.of(context).unfocus();
       _urlController.clear();
       setState(_clearParsedResult);
-      final url = extractVideoUrl(request);
+      final url = extractVideoUrl(request.text);
       if (url == null) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(content: Text(AppLocalizations.of(context)!.sharedUrlMissing)),
         );
+        _finishQuickAction();
         return;
       }
       _urlController.value = TextEditingValue(
         text: url,
         selection: TextSelection.collapsed(offset: url.length),
       );
-      unawaited(_quickDownload());
+      unawaited(_runQuickAction(request));
     });
     WidgetsBinding.instance.ensureVisualUpdate();
+  }
+
+  Future<void> _runQuickAction(QuickDownloadRequest request) async {
+    try {
+      await _quickDownload(returnToSource: request.returnToSource);
+    } finally {
+      if (mounted) _finishQuickAction();
+    }
+  }
+
+  void _finishQuickAction() {
+    _handlingQuickAction = false;
+    ref.read(quickPasteRequestProvider.notifier).state = null;
   }
 
   @override
@@ -269,7 +285,7 @@ class _AddUrlDialogState extends ConsumerState<AddUrlDialog>
     _invalidateParsedResultIfNeeded();
   }
 
-  Future<void> _quickDownload() async {
+  Future<void> _quickDownload({bool returnToSource = false}) async {
     if (_quickBusy || _urlController.text.trim().isEmpty) return;
     final background = ref.read(backgroundDownloadServiceProvider);
     final lease = 'quick-parse-${identityHashCode(this)}';
@@ -280,6 +296,7 @@ class _AddUrlDialogState extends ConsumerState<AddUrlDialog>
     });
     StreamSubscription<void>? timeout;
     var timedOut = false;
+    var returned = false;
     try {
       // Start while the user is still in the app; downloads use the same
       // service, so its wake lock is retained through the queue handoff.
@@ -287,14 +304,31 @@ class _AddUrlDialogState extends ConsumerState<AddUrlDialog>
       await background.acquire(lease);
       if (!mounted) return;
       if (!await _ensureStoragePermission() || !mounted || timedOut) return;
+      if (returnToSource) {
+        // The native foreground service and wake lock have been acquired.
+        // Keep the activity available if Android cannot return to the source.
+        try {
+          returned = await _shareReturnChannel.invokeMethod<bool>('returnToSource') ?? false;
+        } catch (error) {
+          AppLogger.debug('Automatic return unavailable: $error');
+        }
+      }
       await _parseUrl();
-      if (!mounted || timedOut) return;
+      if (!mounted) return;
+      if (timedOut) {
+        if (returned) await _notifyShareFailure();
+        return;
+      }
       final videoInfo = _videoInfo;
       if (videoInfo != null) {
         await _startDownload(videoInfo, _selectedFormat);
+      } else if (returned) {
+        await _notifyShareFailure();
       }
     } catch (error, stackTrace) {
       AppLogger.error('Quick download failed', error, stackTrace);
+      if (!mounted) return;
+      if (returned) await _notifyShareFailure();
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text(AppLocalizations.of(context)!.downloadFailed)),
@@ -318,6 +352,22 @@ class _AddUrlDialogState extends ConsumerState<AddUrlDialog>
       } catch (error, stackTrace) {
         AppLogger.error('Quick preparation cleanup failed', error, stackTrace);
       }
+    }
+  }
+
+  Future<void> _notifyShareFailure() async {
+    try {
+      final notifications = ref.read(notificationServiceProvider);
+      final message = AppLocalizations.of(context)!.parseFailedDefault;
+      final prefs = await SharedPreferences.getInstance();
+      if (!(prefs.getBool('enable_notification') ?? true)) return;
+      await notifications.showDownloadError(
+        taskId: 'facebook-share-${DateTime.now().microsecondsSinceEpoch}',
+        title: 'Facebook',
+        error: message,
+      );
+    } catch (error, stackTrace) {
+      AppLogger.error('Could not notify shared download failure', error, stackTrace);
     }
   }
 
