@@ -84,6 +84,8 @@ class MainActivity : FlutterActivity() {
         if (intent?.action == ACTION_PASTE_DOWNLOAD) {
             pendingPasteDownload = true
             window.decorView.post { dispatchPasteDownload() }
+        } else if (intent?.action == ACTION_OPEN_DOWNLOADS) {
+            platformPlugin?.receiveDownloadsNavigation()
         } else {
             platformPlugin?.receiveShare(intent)
         }
@@ -119,5 +121,6 @@ class MainActivity : FlutterActivity() {
     companion object {
         private const val ENGINE_ID = "vidbee_download_engine"
         const val ACTION_PASTE_DOWNLOAD = "com.vidbee.vidbee_flutter.PASTE_DOWNLOAD"
+        const val ACTION_OPEN_DOWNLOADS = "com.vidbee.vidbee_flutter.OPEN_DOWNLOADS"
     }
 }
