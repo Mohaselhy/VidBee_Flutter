@@ -7,10 +7,14 @@ import android.os.Bundle
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.embedding.engine.FlutterEngineCache
+import io.flutter.plugin.common.MethodChannel
 
 class MainActivity : FlutterActivity() {
     private var platformPlugin: VidBeePlatformPlugin? = null
     private var pendingPasteDownload = false
+    private var shareReturnPending = false
+    private var activityResumed = false
+    private var returnChannel: MethodChannel? = null
 
     override fun provideFlutterEngine(context: Context): FlutterEngine {
         val cache = FlutterEngineCache.getInstance()
@@ -26,6 +30,41 @@ class MainActivity : FlutterActivity() {
         platformPlugin = existingPlugin ?: VidBeePlatformPlugin().also {
             flutterEngine.plugins.add(it)
         }
+        returnChannel = MethodChannel(
+            flutterEngine.dartExecutor.binaryMessenger,
+            "com.vidbee.share_return",
+        ).also { channel ->
+            channel.setMethodCallHandler { call, result ->
+                if (call.method != "returnToSource") {
+                    result.notImplemented()
+                } else if (shareReturnPending && activityResumed &&
+                    !isFinishing && !isDestroyed) {
+                    // Consume once. Do not finish the cached Flutter engine
+                    // or launch a specific external app/package.
+                    shareReturnPending = false
+                    result.success(moveTaskToBack(true))
+                } else {
+                    result.success(false)
+                }
+            }
+        }
+    }
+
+    override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
+        returnChannel?.setMethodCallHandler(null)
+        returnChannel = null
+        super.cleanUpFlutterEngine(flutterEngine)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        activityResumed = true
+    }
+
+    override fun onPause() {
+        activityResumed = false
+        shareReturnPending = false
+        super.onPause()
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -35,10 +74,13 @@ class MainActivity : FlutterActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        setIntent(intent)
         handleLaunch(intent)
     }
 
     private fun handleLaunch(intent: Intent?) {
+        shareReturnPending = intent?.action == Intent.ACTION_SEND &&
+            intent.type == "text/plain"
         if (intent?.action == ACTION_PASTE_DOWNLOAD) {
             pendingPasteDownload = true
             window.decorView.post { dispatchPasteDownload() }
