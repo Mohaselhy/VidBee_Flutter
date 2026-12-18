@@ -170,7 +170,9 @@ class _HomePageState extends ConsumerState<HomePage> {
     if (!mounted || text == null || _isAddUrlDialogOpen) return;
     _deferredPasteDownload = null;
     _selectPage(0);
-    ref.read(quickPasteRequestProvider.notifier).state = text;
+    ref.read(quickPasteRequestProvider.notifier).state = (
+      text: text, returnToSource: false,
+    );
   }
 
   Future<void> _receiveSharedTexts() async {
@@ -183,17 +185,24 @@ class _HomePageState extends ConsumerState<HomePage> {
       AppLogger.error('读取分享内容失败', error, stackTrace);
       return;
     }
+    await _settingsReady;
     if (!mounted || texts == null) return;
     _pendingSharedTexts.addAll(texts);
     _showNextSharedUrl();
   }
 
   void _showNextSharedUrl() {
-    if (_isAddUrlDialogOpen) return;
+    if (_isAddUrlDialogOpen || ref.read(quickPasteRequestProvider) != null) return;
     while (_pendingSharedTexts.isNotEmpty) {
       final url = extractVideoUrl(_pendingSharedTexts.removeFirst());
       if (url != null) {
         _selectPage(0);
+        if (isFacebookVideoShare(url)) {
+          ref.read(quickPasteRequestProvider.notifier).state = (
+            text: url, returnToSource: true,
+          );
+          return;
+        }
         unawaited(_showAddUrlDialog(initialUrl: url));
         return;
       }
