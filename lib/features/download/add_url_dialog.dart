@@ -300,12 +300,10 @@ class _AddUrlDialogState extends ConsumerState<AddUrlDialog>
         SnackBar(content: Text(AppLocalizations.of(context)!.downloadFailed)),
       );
     } finally {
-      await timeout?.cancel();
-      try {
-        await background.release(lease);
-      } catch (error, stackTrace) {
-        AppLogger.error('Quick preparation cleanup failed', error, stackTrace);
-      }
+      // The broadcast subscription has no asynchronous cancellation work.
+      // Never hold the UI busy while a platform cleanup is pending.
+      unawaited(timeout?.cancel());
+      final cleanup = background.release(lease);
       if (mounted) {
         setState(() {
           _quickBusy = false;
@@ -314,6 +312,11 @@ class _AddUrlDialogState extends ConsumerState<AddUrlDialog>
         if (ref.read(quickPasteRequestProvider) != null) {
           _scheduleQuickAction();
         }
+      }
+      try {
+        await cleanup;
+      } catch (error, stackTrace) {
+        AppLogger.error('Quick preparation cleanup failed', error, stackTrace);
       }
     }
   }
