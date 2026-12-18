@@ -101,6 +101,9 @@ class HomePage extends ConsumerStatefulWidget {
 
 class _HomePageState extends ConsumerState<HomePage> {
   static const _shareChannel = MethodChannel('com.vidbee.share');
+  static const _quickActionChannel = MethodChannel('com.vidbee.quick_action');
+  late final Future<void> _settingsReady;
+  String? _deferredPasteDownload;
   int _selectedIndex = 0;
   final _pendingSharedTexts = Queue<String>();
   bool _isAddUrlDialogOpen = false;
@@ -117,14 +120,20 @@ class _HomePageState extends ConsumerState<HomePage> {
   @override
   void initState() {
     super.initState();
-    _loadSavedSettings();
+    _settingsReady = _loadSavedSettings();
     if (defaultTargetPlatform == TargetPlatform.android) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted) return;
         _shareChannel.setMethodCallHandler((call) async {
           if (call.method == 'shareReceived') await _receiveSharedTexts();
         });
+        _quickActionChannel.setMethodCallHandler((call) async {
+          if (call.method == 'pasteDownloadReceived') {
+            await _receiveQuickAction();
+          }
+        });
         unawaited(_receiveSharedTexts());
+        unawaited(_receiveQuickAction());
       });
     }
   }
@@ -133,8 +142,35 @@ class _HomePageState extends ConsumerState<HomePage> {
   void dispose() {
     if (defaultTargetPlatform == TargetPlatform.android) {
       _shareChannel.setMethodCallHandler(null);
+      _quickActionChannel.setMethodCallHandler(null);
     }
     super.dispose();
+  }
+
+  Future<void> _receiveQuickAction() async {
+    try {
+      final texts = await _quickActionChannel.invokeListMethod<String>(
+        'takePasteDownloads',
+      );
+      if (texts == null || texts.isEmpty) return;
+      await _settingsReady;
+      if (!mounted) return;
+      // If a draft dialog is open, leave it intact until the user closes it.
+      _deferredPasteDownload = texts.last;
+      _dispatchQuickAction();
+    } on MissingPluginException {
+      return;
+    } catch (error, stackTrace) {
+      AppLogger.error('Could not open clipboard shortcut', error, stackTrace);
+    }
+  }
+
+  void _dispatchQuickAction() {
+    final text = _deferredPasteDownload;
+    if (!mounted || text == null || _isAddUrlDialogOpen) return;
+    _deferredPasteDownload = null;
+    _selectPage(0);
+    ref.read(quickPasteRequestProvider.notifier).state = text;
   }
 
   Future<void> _receiveSharedTexts() async {
@@ -311,6 +347,7 @@ class _HomePageState extends ConsumerState<HomePage> {
     await route.completed;
     if (!mounted) return;
     _isAddUrlDialogOpen = false;
+    _dispatchQuickAction();
     _showNextSharedUrl();
   }
 }
