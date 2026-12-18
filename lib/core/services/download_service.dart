@@ -299,26 +299,25 @@ class DownloadService {
 
     if (task.status == DownloadStatus.cancelled) {
       unawaited(_cancelNotification(task.id));
-    } else if (_notificationsEnabled &&
-        task.status != DownloadStatus.completed) {
-      unawaited(
-        _showDownloadErrorNotification(
-          task,
-          task.error ?? _loc.downloadFailed,
-        ),
-      );
     }
 
     try {
-      // A completion notification must refer to an already persisted file.
+      // Tappable terminal notifications should refer to saved history.
       await Future.wait([_processQueue(), _saveToHistory(task)]);
       _pendingHistory.remove(task.id);
       await _persistIncompleteTasks();
     } catch (error, stackTrace) {
       AppLogger.error('保存下载结果失败', error, stackTrace);
     } finally {
-      if (_notificationsEnabled && task.status == DownloadStatus.completed) {
-        unawaited(_showDownloadCompleteNotification(task));
+      if (_notificationsEnabled && task.status != DownloadStatus.cancelled) {
+        if (task.status == DownloadStatus.completed) {
+          unawaited(_showDownloadCompleteNotification(task));
+        } else {
+          unawaited(_showDownloadErrorNotification(
+            task,
+            task.error ?? _loc.downloadFailed,
+          ));
+        }
       }
     }
   }
