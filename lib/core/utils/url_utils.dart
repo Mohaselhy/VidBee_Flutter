@@ -115,3 +115,21 @@ String resolveDownloadUrl({
   }
   return normalizeVideoUrl(inputText);
 }
+
+/// Limit automatic downloads to recognizable Facebook video/share URLs.
+/// Other shares continue to open the format-selection dialog.
+bool isFacebookVideoShare(String url) {
+  if (!isValidHttpUrl(url)) return false;
+  final uri = Uri.parse(url);
+  final host = uri.host.toLowerCase();
+  if (host == 'fb.watch') return uri.pathSegments.isNotEmpty;
+  if (host != 'facebook.com' && !host.endsWith('.facebook.com')) return false;
+  final parts = uri.pathSegments.map((part) => part.toLowerCase()).toList();
+  return parts.contains('reel') ||
+      parts.contains('reels') ||
+      parts.contains('videos') ||
+      parts.contains('video.php') ||
+      parts.contains('watch') ||
+      (parts.length >= 2 && parts.first == 'share' &&
+          (parts[1] == 'r' || parts[1] == 'v'));
+}
