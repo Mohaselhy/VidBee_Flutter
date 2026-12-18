@@ -4,6 +4,7 @@
 import 'dart:async';
 import 'dart:ui';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import '../../shared/i18n/app_localizations.dart';
 
@@ -31,7 +32,11 @@ class NotificationService {
   }
 
   void _receiveTap(NotificationResponse response) {
-    final payload = response.payload;
+    acceptTapPayload(response.payload);
+  }
+
+  @visibleForTesting
+  void acceptTapPayload(String? payload) {
     if (payload == null || payload.isEmpty) return;
     _pendingTaps.add(payload);
     _tapEvents.add(null);
