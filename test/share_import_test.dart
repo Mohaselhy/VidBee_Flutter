@@ -15,6 +15,7 @@ import 'package:vidbee_flutter/main.dart';
 
 const _shareChannel = MethodChannel('com.vidbee.share');
 const _quickActionChannel = MethodChannel('com.vidbee.quick_action');
+const _shareReturnChannel = MethodChannel('com.vidbee.share_return');
 const _downloadPath = '/tmp/vidbee-share-test';
 const _format = VideoFormat(
   formatId: 'test',
@@ -38,12 +39,21 @@ void main() {
   late List<String> pendingQuickActions;
   late _FakeDownloads downloads;
   late _FakeExtractor extractor;
+  late List<String> returnedShares;
 
   setUp(() {
     pendingShares = [];
     pendingQuickActions = [];
     downloads = _FakeDownloads();
     extractor = _FakeExtractor();
+    returnedShares = [];
+    binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      _shareReturnChannel, (call) async {
+        expect(call.method, 'returnToSource');
+        returnedShares.add(call.method);
+        return true;
+      },
+    );
     SharedPreferences.setMockInitialValues({
       'download_path': _downloadPath,
       'language': 'en',
@@ -72,6 +82,7 @@ void main() {
       null,
     );
     binding.defaultBinaryMessenger.setMockMethodCallHandler(_quickActionChannel, null);
+    binding.defaultBinaryMessenger.setMockMethodCallHandler(_shareReturnChannel, null);
   });
 
   Future<void> pumpApp(WidgetTester tester, {BackgroundDownloadService? background}) async {
@@ -268,6 +279,7 @@ void main() {
     expect(extractor.requests, [url]);
     expect(downloads.tasks.single.url, url);
     expect(_advancedDialog, findsNothing);
+    expect(returnedShares, isEmpty);
   });
 
   testWidgets('warm launcher shortcut replaces old draft and ignores invalid clipboard', (tester) async {
@@ -285,6 +297,76 @@ void main() {
     expect(extractor.requests, [url]);
     expect(downloads.tasks.single.url, url);
     expect(_advancedDialog, findsNothing);
+  });
+
+  testWidgets('Facebook cold share downloads once and automatically returns', (tester) async {
+    const url = 'https://www.facebook.com/share/r/example/';
+    pendingShares.add('Video: $url');
+    await pumpApp(tester);
+    await tester.pumpAndSettle();
+    expect(extractor.requests, [url]);
+    expect(downloads.tasks.single.url, url);
+    expect(returnedShares, ['returnToSource']);
+    expect(_advancedDialog, findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('Facebook warm share returns after foreground startup and before parsing completes', (tester) async {
+    const channel = MethodChannel('com.vidbee.background_download');
+    final calls = <String>[];
+    binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, (call) async {
+      calls.add(call.method);
+      return null;
+    });
+    binding.defaultBinaryMessenger.setMockMethodCallHandler(_shareReturnChannel, (call) async {
+      expect(call.method, 'returnToSource');
+      expect(calls, ['start']);
+      expect(downloads.tasks, isEmpty);
+      expect(extractor.requests, isEmpty);
+      returnedShares.add(call.method);
+      return true;
+    });
+    addTearDown(() {
+      binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, null);
+      channel.setMethodCallHandler(null);
+    });
+    final background = BackgroundDownloadService(isAndroid: true);
+    final gate = Completer<VideoInfo?>();
+    extractor.gate = gate;
+    await pumpApp(tester, background: background);
+    final field = find.byKey(const ValueKey('quick-download-url'));
+    await tester.enterText(field, 'https://example.com/old');
+    const url = 'https://fb.watch/example/';
+    await notifyShare([url]);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(returnedShares, ['returnToSource']);
+    expect(extractor.requests, [url]);
+    expect(downloads.tasks, isEmpty);
+    expect(tester.widget<TextField>(field).controller!.text, url);
+    gate.complete(_videoInfo);
+    await tester.pumpAndSettle();
+    expect(downloads.tasks.single.url, url);
+    expect(calls, ['start', 'stop']);
+    expect(_advancedDialog, findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('ordinary Facebook post and lookalike host retain review dialog', (tester) async {
+    await pumpApp(tester);
+    const urls = [
+      'https://www.facebook.com/person/posts/123',
+      'https://facebook.com.example.org/reel/123',
+    ];
+    for (final url in urls) {
+      await notifyShare([url]);
+      await tester.pumpAndSettle();
+      expect(_advancedDialog, findsOneWidget);
+      await tester.tap(find.widgetWithText(TextButton, 'Cancel'));
+      await tester.pumpAndSettle();
+    }
+    expect(returnedShares, isEmpty);
+    expect(extractor.requests, isEmpty);
   });
 
   testWidgets('non-link text shows a message without opening a dialog', (
