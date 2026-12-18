@@ -43,6 +43,46 @@ class _AddUrlDialogState extends ConsumerState<AddUrlDialog>
   // 解析成功时锁定的 URL；下载时优先使用，避免用户清空输入框后变成 https://
   String? _parsedUrl;
 
+  bool _shortcutScheduled = false;
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.inline) {
+      ref.listenManual<String?>(quickPasteRequestProvider, (_, request) {
+        if (request != null) _scheduleQuickAction();
+      }, fireImmediately: true);
+    }
+  }
+
+  void _scheduleQuickAction() {
+    if (_shortcutScheduled || !widget.inline || _quickBusy) return;
+    _shortcutScheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _shortcutScheduled = false;
+      if (!mounted || _quickBusy) return;
+      final request = ref.read(quickPasteRequestProvider);
+      if (request == null) return;
+      ref.read(quickPasteRequestProvider.notifier).state = null;
+      FocusScope.of(context).unfocus();
+      _urlController.clear();
+      setState(_clearParsedResult);
+      final url = extractVideoUrl(request);
+      if (url == null) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(AppLocalizations.of(context)!.sharedUrlMissing)),
+        );
+        return;
+      }
+      _urlController.value = TextEditingValue(
+        text: url,
+        selection: TextSelection.collapsed(offset: url.length),
+      );
+      unawaited(_quickDownload());
+    });
+    WidgetsBinding.instance.ensureVisualUpdate();
+  }
+
   @override
   void dispose() {
     _urlController.dispose();
@@ -271,6 +311,9 @@ class _AddUrlDialogState extends ConsumerState<AddUrlDialog>
           _quickBusy = false;
           _isLoading = false;
         });
+        if (ref.read(quickPasteRequestProvider) != null) {
+          _scheduleQuickAction();
+        }
       }
     }
   }
