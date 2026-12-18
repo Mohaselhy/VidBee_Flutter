@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -6,6 +8,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:vidbee_flutter/core/models/models.dart';
 import 'package:vidbee_flutter/core/providers/service_providers.dart';
 import 'package:vidbee_flutter/core/services/services.dart';
+import 'package:vidbee_flutter/core/services/background_download_service.dart';
 import 'package:vidbee_flutter/features/download/add_url_dialog.dart';
 import 'package:vidbee_flutter/main.dart';
 
@@ -58,12 +61,14 @@ void main() {
     );
   });
 
-  Future<void> pumpApp(WidgetTester tester) async {
+  Future<void> pumpApp(WidgetTester tester, {BackgroundDownloadService? background}) async {
     await tester.pumpWidget(
       ProviderScope(
         overrides: [
           downloadServiceProvider.overrideWithValue(downloads),
           ytDlpServiceProvider.overrideWithValue(extractor),
+          if (background != null)
+            backgroundDownloadServiceProvider.overrideWithValue(background),
         ],
         child: const VidBeeApp(),
       ),
@@ -166,6 +171,53 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('tapping empty quick field fills copied URL without overwriting a draft', (tester) async {
+    const url = 'https://example.com/copied';
+    await Clipboard.setData(const ClipboardData(text: 'Shared video: $url'));
+    await pumpApp(tester);
+    final field = find.byKey(const ValueKey('quick-download-url'));
+    await tester.tap(field);
+    await tester.pumpAndSettle();
+    expect(tester.widget<TextField>(field).controller!.text, url);
+    await tester.enterText(field, 'https://example.com/draft');
+    await tester.tap(field);
+    await tester.pumpAndSettle();
+    expect(tester.widget<TextField>(field).controller!.text, 'https://example.com/draft');
+    await Clipboard.setData(const ClipboardData(text: ''));
+  });
+
+  testWidgets('foreground lease starts before slow parsing and lasts until enqueue', (tester) async {
+    const channel = MethodChannel('com.vidbee.background_download');
+    final calls = <String>[];
+    binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, (call) async {
+      calls.add(call.method);
+      return null;
+    });
+    addTearDown(() {
+      binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, null);
+      channel.setMethodCallHandler(null);
+    });
+    final background = BackgroundDownloadService(isAndroid: true);
+    final gate = Completer<VideoInfo?>();
+    extractor.gate = gate;
+    await pumpApp(tester, background: background);
+    const url = 'https://example.com/slow';
+    await tester.enterText(find.byKey(const ValueKey('quick-download-url')), url);
+    await tester.tap(find.byKey(const ValueKey('quick-download-button')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(calls, ['start']);
+    expect(extractor.requests, [url]);
+    expect(downloads.tasks, isEmpty);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+    gate.complete(_videoInfo);
+    await tester.pump();
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pumpAndSettle();
+    expect(downloads.tasks.single.url, url);
+    expect(calls, ['start', 'stop']);
+  });
+
   testWidgets('non-link text shows a message without opening a dialog', (
     tester,
   ) async {
@@ -184,11 +236,12 @@ void main() {
 
 class _FakeExtractor implements YtDlpService {
   final requests = <String>[];
+  Completer<VideoInfo?>? gate;
 
   @override
   Future<VideoInfo?> getVideoInfo(String url, {String? customUA}) async {
     requests.add(url);
-    return _videoInfo;
+    return gate == null ? _videoInfo : await gate!.future;
   }
 
   @override
