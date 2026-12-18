@@ -121,6 +121,15 @@ class _HomePageState extends ConsumerState<HomePage> {
   void initState() {
     super.initState();
     _settingsReady = _loadSavedSettings();
+    ref.listenManual<QuickDownloadRequest?>(quickPasteRequestProvider, (previous, next) {
+      if (previous == null || next != null) return;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        _dispatchQuickAction();
+        _showNextSharedUrl();
+      });
+      WidgetsBinding.instance.ensureVisualUpdate();
+    });
     if (defaultTargetPlatform == TargetPlatform.android) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted) return;
@@ -167,7 +176,8 @@ class _HomePageState extends ConsumerState<HomePage> {
 
   void _dispatchQuickAction() {
     final text = _deferredPasteDownload;
-    if (!mounted || text == null || _isAddUrlDialogOpen) return;
+    if (!mounted || text == null || _isAddUrlDialogOpen ||
+        ref.read(quickPasteRequestProvider) != null) return;
     _deferredPasteDownload = null;
     _selectPage(0);
     ref.read(quickPasteRequestProvider.notifier).state = (
