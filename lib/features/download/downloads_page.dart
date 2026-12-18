@@ -110,6 +110,14 @@ class _DownloadsPageState extends ConsumerState<DownloadsPage> {
 
   @override
   Widget build(BuildContext context) {
+    ref.listen<String?>(quickPasteRequestProvider, (_, request) {
+      if (request == null) return;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && _scrollController.hasClients) {
+          _scrollController.jumpTo(0);
+        }
+      });
+    });
     final tasks = ref.watch(downloadTasksProvider);
     final loc = AppLocalizations.of(context)!;
     final isGlass = AppTheme.isLiquidGlass(context);
