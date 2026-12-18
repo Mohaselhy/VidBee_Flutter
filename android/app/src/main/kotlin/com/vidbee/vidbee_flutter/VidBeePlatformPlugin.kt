@@ -28,6 +28,8 @@ class VidBeePlatformPlugin : FlutterPlugin {
     private val fileOpenerChannel = "com.vidbee.file_opener"
     private lateinit var shareChannel: MethodChannel
     private val pendingSharedTexts = mutableListOf<String>()
+    private lateinit var quickActionChannel: MethodChannel
+    private val pendingQuickActions = mutableListOf<String>()
 
     override fun onAttachedToEngine(binding: FlutterPlugin.FlutterPluginBinding) {
         context = binding.applicationContext
@@ -38,6 +40,16 @@ class VidBeePlatformPlugin : FlutterPlugin {
             if (call.method == "takeSharedTexts") {
                 result.success(pendingSharedTexts.toList())
                 pendingSharedTexts.clear()
+            } else {
+                result.notImplemented()
+            }
+        }
+
+        quickActionChannel = channel(messenger, "com.vidbee.quick_action")
+        quickActionChannel.setMethodCallHandler { call, result ->
+            if (call.method == "takePasteDownloads") {
+                result.success(pendingQuickActions.toList())
+                pendingQuickActions.clear()
             } else {
                 result.notImplemented()
             }
@@ -138,6 +150,11 @@ class VidBeePlatformPlugin : FlutterPlugin {
 
     private fun channel(messenger: BinaryMessenger, name: String): MethodChannel =
         MethodChannel(messenger, name).also { channels.add(it) }
+
+    fun receivePasteDownload(text: String) {
+        pendingQuickActions.add(text)
+        quickActionChannel.invokeMethod("pasteDownloadReceived", null)
+    }
 
     fun receiveShare(intent: Intent?) {
         if (intent?.action != Intent.ACTION_SEND || intent.type != "text/plain") return
