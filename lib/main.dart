@@ -177,7 +177,9 @@ class _HomePageState extends ConsumerState<HomePage> {
   void _dispatchQuickAction() {
     final text = _deferredPasteDownload;
     if (!mounted || text == null || _isAddUrlDialogOpen ||
-        ref.read(quickPasteRequestProvider) != null) return;
+        ref.read(quickPasteRequestProvider) != null) {
+      return;
+    }
     _deferredPasteDownload = null;
     _selectPage(0);
     ref.read(quickPasteRequestProvider.notifier).state = (
