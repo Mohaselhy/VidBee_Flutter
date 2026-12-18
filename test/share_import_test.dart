@@ -7,6 +7,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:vidbee_flutter/core/models/models.dart';
+import 'package:vidbee_flutter/core/database/download_history_dao.dart';
+import 'package:vidbee_flutter/features/history/history_page.dart';
 import 'package:vidbee_flutter/core/providers/service_providers.dart';
 import 'package:vidbee_flutter/core/services/services.dart';
 import 'package:vidbee_flutter/core/services/background_download_service.dart';
@@ -40,6 +42,8 @@ void main() {
   late _FakeDownloads downloads;
   late _FakeExtractor extractor;
   late List<String> returnedShares;
+  late _NotificationHistoryDao historyDao;
+  late HistoryService history;
 
   setUp(() {
     pendingShares = [];
@@ -47,6 +51,9 @@ void main() {
     downloads = _FakeDownloads();
     extractor = _FakeExtractor();
     returnedShares = [];
+    historyDao = _NotificationHistoryDao();
+    history = HistoryService(historyDao);
+    NotificationService().takePendingTaps();
     binding.defaultBinaryMessenger.setMockMethodCallHandler(
       _shareReturnChannel, (call) async {
         expect(call.method, 'returnToSource');
@@ -91,6 +98,8 @@ void main() {
         overrides: [
           downloadServiceProvider.overrideWithValue(downloads),
           ytDlpServiceProvider.overrideWithValue(extractor),
+          downloadHistoryDaoProvider.overrideWithValue(historyDao),
+          historyServiceProvider.overrideWithValue(history),
           if (background != null)
             backgroundDownloadServiceProvider.overrideWithValue(background),
         ],
@@ -369,6 +378,57 @@ void main() {
     expect(extractor.requests, isEmpty);
   });
 
+  testWidgets('cold completion notification opens the exact saved file', (tester) async {
+    const channel = MethodChannel('com.vidbee.file_opener');
+    final opened = <String>[];
+    binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, (call) async {
+      expect(call.method, 'openFile');
+      expect(call.arguments['preferDefault'], isTrue);
+      opened.add(call.arguments['filePath'] as String);
+      return true;
+    });
+    addTearDown(() => binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, null));
+    historyDao.tasks.addAll([
+      _notificationTask('first', '/downloads/First.mp4'),
+      _notificationTask('second', '/downloads/Second.mp4'),
+    ]);
+    NotificationService().acceptTapPayload('completed:first');
+    await pumpApp(tester);
+    expect(opened, ['/downloads/First.mp4']);
+    NotificationService().acceptTapPayload('completed:second');
+    await tester.pumpAndSettle();
+    expect(opened, ['/downloads/First.mp4', '/downloads/Second.mp4']);
+  });
+
+  testWidgets('missing completion file opens History and progress returns to Downloads', (tester) async {
+    await pumpApp(tester);
+    NotificationService().acceptTapPayload('completed:missing');
+    await tester.pumpAndSettle();
+    expect(find.byType(HistoryPage), findsOneWidget);
+    NotificationService().acceptTapPayload('downloads');
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('quick-download-url')), findsOneWidget);
+    NotificationService().acceptTapPayload('history');
+    await tester.pumpAndSettle();
+    expect(find.byType(HistoryPage), findsOneWidget);
+    final channel = const MethodChannel('com.vidbee.download_navigation');
+    binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, (call) async {
+      expect(call.method, 'takeDownloadsNavigation');
+      return true;
+    });
+    addTearDown(() => binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, null));
+    await binding.defaultBinaryMessenger.handlePlatformMessage(
+      channel.name,
+      const StandardMethodCodec().encodeMethodCall(
+        const MethodCall('downloadsRequested'),
+      ),
+      (_) {},
+    );
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('quick-download-url')), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('non-link text shows a message without opening a dialog', (
     tester,
   ) async {
@@ -433,6 +493,29 @@ class _FakeDownloads implements DownloadService {
     tasks.add(task);
     return task;
   }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+DownloadTask _notificationTask(String id, String path) => DownloadTask(
+  id: id,
+  url: 'https://example.com/$id',
+  type: DownloadType.video,
+  status: DownloadStatus.completed,
+  createdAt: 1000,
+  downloadPath: path,
+);
+
+class _NotificationHistoryDao implements DownloadHistoryDao {
+  final tasks = <DownloadTask>[];
+
+  @override
+  Future<DownloadTask?> getDownloadHistoryById(String id) async =>
+      tasks.where((task) => task.id == id).firstOrNull;
+
+  @override
+  Future<List<DownloadTask>> getAllDownloadHistory() async => List.of(tasks);
 
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
