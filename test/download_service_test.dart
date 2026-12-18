@@ -675,6 +675,7 @@ void main() {
       },
     );
     final background = FakeBackgroundDownloadService();
+    final notifications = FakeNotificationService();
     final service = DownloadService(
       ytDlpService: FakeYtDlpService(
         onStart: (task) {
@@ -688,7 +689,7 @@ void main() {
         },
       ),
       historyService: HistoryService(dao),
-      notificationService: FakeNotificationService(),
+      notificationService: notifications,
       backgroundDownloadService: background,
     );
     addTearDown(service.dispose);
@@ -699,10 +700,12 @@ void main() {
     output.complete('/downloads/VidBee_History.mp4');
     await _waitFor(() => savingHistory);
     expect(background.released, isEmpty);
+    expect(notifications.completedTaskIds, isEmpty);
     final prefs = await SharedPreferences.getInstance();
     final snapshot = prefs.getString(incompleteTasksKey);
     historyWrite.complete();
     await _waitFor(() => background.released.contains(added.id));
+    expect(notifications.completedTaskIds, [added.id]);
     expect(
       (await dao.getAllDownloadHistory()).single.status,
       DownloadStatus.completed,
