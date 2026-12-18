@@ -55,9 +55,11 @@ final downloadServiceProvider = Provider<DownloadService>((ref) {
   return service;
 });
 
-// Non-null means an explicitly requested launcher clipboard action.
-// Empty text is a valid event: clear the draft, but never download it.
-final quickPasteRequestProvider = StateProvider<String?>((ref) => null);
+// Explicit launcher or share action. Empty clipboard text clears the draft.
+// Only a Facebook share requests automatic return to the source app.
+typedef QuickDownloadRequest = ({String text, bool returnToSource});
+final quickPasteRequestProvider =
+    StateProvider<QuickDownloadRequest?>((ref) => null);
 
 final downloadTasksProvider = StateProvider<List<DownloadTask>>((ref) {
   return [];
