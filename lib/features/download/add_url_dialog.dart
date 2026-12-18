@@ -146,6 +146,7 @@ class _AddUrlDialogState extends ConsumerState<AddUrlDialog> {
       mainAxisSize: MainAxisSize.min,
       children: [
         TextField(
+          key: const ValueKey('quick-download-url'),
           controller: _urlController,
           enabled: !_quickBusy,
           keyboardType: TextInputType.url,
@@ -168,6 +169,15 @@ class _AddUrlDialogState extends ConsumerState<AddUrlDialog> {
         ),
         const SizedBox(height: 12),
         FilledButton.icon(
+          key: const ValueKey('quick-download-button'),
+          style: FilledButton.styleFrom(
+            textStyle: const TextStyle(
+              inherit: false,
+              fontSize: 14,
+              fontWeight: FontWeight.w600,
+            ),
+            animationDuration: Duration.zero,
+          ),
           onPressed: _quickBusy ? null : _quickDownload,
           icon: _quickBusy
               ? const SizedBox(
@@ -198,7 +208,10 @@ class _AddUrlDialogState extends ConsumerState<AddUrlDialog> {
   Future<void> _quickDownload() async {
     if (_quickBusy || _urlController.text.trim().isEmpty) return;
     FocusScope.of(context).unfocus();
-    setState(() => _quickBusy = true);
+    setState(() {
+      _quickBusy = true;
+      _clearParsedResult();
+    });
     try {
       await _parseUrl();
       if (!mounted) return;
