@@ -35,6 +35,8 @@ void main() {
     expect(all.first.id, 'a');
     expect(all.first.title, 'Title a');
     expect(all.first.status, DownloadStatus.completed);
+    expect((await dao.getDownloadHistoryById('a'))?.id, 'a');
+    expect(await dao.getDownloadHistoryById('missing'), isNull);
   });
 
   test('getDownloadHistoryByPlaylistId 仅返回该歌单的项', () async {
