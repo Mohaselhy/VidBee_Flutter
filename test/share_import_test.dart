@@ -23,6 +23,10 @@ const _videoInfo = VideoInfo(
   formats: [_format],
 );
 
+Finder get _advancedDialog => find.byWidgetPredicate(
+  (widget) => widget is AddUrlDialog && !widget.inline,
+);
+
 void main() {
   final binding = TestWidgetsFlutterBinding.ensureInitialized();
   late List<String> pendingShares;
@@ -85,9 +89,9 @@ void main() {
       pendingShares.add('Shared video: $url');
       await pumpApp(tester);
 
-      expect(find.byType(AddUrlDialog), findsOneWidget);
+      expect(_advancedDialog, findsOneWidget);
       expect(
-        tester.widget<TextField>(find.byType(TextField)).autofocus,
+        tester.widget<TextField>(find.descendant(of: _advancedDialog, matching: find.byType(TextField))).autofocus,
         isFalse,
       );
       expect(find.text(url), findsOneWidget);
@@ -100,9 +104,9 @@ void main() {
       expect(find.text(_videoInfo.title), findsOneWidget);
       expect(downloads.tasks, isEmpty);
 
-      await tester.tap(find.widgetWithText(FilledButton, 'Download'));
+      await tester.tap(find.descendant(of: _advancedDialog, matching: find.widgetWithText(FilledButton, 'Download')));
       await tester.pumpAndSettle();
-      expect(find.byType(AddUrlDialog), findsNothing);
+      expect(_advancedDialog, findsNothing);
       final task = downloads.tasks.single;
       expect(task.url, url);
       expect(task.downloadPath, _downloadPath);
@@ -118,21 +122,21 @@ void main() {
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
     await pumpApp(tester);
-    await tester.tap(find.text('Add download'));
+    await tester.tap(find.byTooltip('Add URL'));
     await tester.pumpAndSettle();
-    await tester.enterText(find.byType(TextField), 'manual draft');
+    await tester.enterText(find.descendant(of: _advancedDialog, matching: find.byType(TextField)), 'manual draft');
 
     const first = 'https://b23.tv/first';
     const second = 'https://example.com/second';
     await notifyShare(['标题 $first。', second]);
     await tester.pumpAndSettle();
-    expect(find.byType(AddUrlDialog), findsOneWidget);
+    expect(_advancedDialog, findsOneWidget);
     expect(find.text('manual draft'), findsOneWidget);
 
     for (final url in [first, second]) {
       await tester.tap(find.widgetWithText(TextButton, 'Cancel'));
       await tester.pumpAndSettle();
-      expect(find.byType(AddUrlDialog), findsOneWidget);
+      expect(_advancedDialog, findsOneWidget);
       expect(find.text(url), findsOneWidget);
     }
 
@@ -140,7 +144,26 @@ void main() {
     await tester.pumpAndSettle();
     await notifyShare([]);
     await tester.pumpAndSettle();
-    expect(find.byType(AddUrlDialog), findsNothing);
+    expect(_advancedDialog, findsNothing);
+  });
+
+  testWidgets('quick download parses and enqueues with one tap', (tester) async {
+    const url = 'https://example.com/video';
+    await pumpApp(tester);
+    final field = find.byKey(const ValueKey('quick-download-url'));
+    final button = find.byKey(const ValueKey('quick-download-button'));
+    expect(field, findsOneWidget);
+    expect(button, findsOneWidget);
+    await tester.enterText(field, url);
+    await tester.tap(button);
+    await tester.pumpAndSettle();
+    expect(extractor.requests, [url]);
+    expect(downloads.tasks.single.url, url);
+    expect(downloads.tasks.single.selectedFormat, _format);
+    expect(downloads.tasks.single.downloadPath, _downloadPath);
+    expect(tester.widget<TextField>(field).controller!.text, isEmpty);
+    expect(_advancedDialog, findsNothing);
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('non-link text shows a message without opening a dialog', (
@@ -150,7 +173,7 @@ void main() {
     await notifyShare(['Only a title']);
     await tester.pumpAndSettle();
 
-    expect(find.byType(AddUrlDialog), findsNothing);
+    expect(_advancedDialog, findsNothing);
     expect(
       find.text('The shared text does not contain a video link.'),
       findsOneWidget,
