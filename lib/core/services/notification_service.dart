@@ -1,8 +1,10 @@
 // 通知服务
 // 用于显示下载进度的通知显示
 
+import 'dart:async';
 import 'dart:ui';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import '../../shared/i18n/app_localizations.dart';
 
@@ -18,6 +20,27 @@ class NotificationService {
       FlutterLocalNotificationsPlugin();
   bool _isInitialized = false;
   Future<void>? _initializationFuture;
+  final _pendingTaps = <String>[];
+  final _tapEvents = StreamController<void>.broadcast();
+
+  Stream<void> get tapEvents => _tapEvents.stream;
+
+  List<String> takePendingTaps() {
+    final taps = List<String>.of(_pendingTaps);
+    _pendingTaps.clear();
+    return taps;
+  }
+
+  void _receiveTap(NotificationResponse response) {
+    acceptTapPayload(response.payload);
+  }
+
+  @visibleForTesting
+  void acceptTapPayload(String? payload) {
+    if (payload == null || payload.isEmpty) return;
+    _pendingTaps.add(payload);
+    _tapEvents.add(null);
+  }
 
   /// 初始化通知服务
   Future<void> initialize() {
@@ -44,7 +67,15 @@ class NotificationService {
       iOS: iosSettings,
     );
 
-    await _notifications.initialize(settings);
+    await _notifications.initialize(
+      settings,
+      onDidReceiveNotificationResponse: _receiveTap,
+    );
+    final launch = await _notifications.getNotificationAppLaunchDetails();
+    final response = launch?.notificationResponse;
+    if (launch?.didNotificationLaunchApp == true && response != null) {
+      _receiveTap(response);
+    }
     _isInitialized = true;
   }
 
@@ -87,7 +118,9 @@ class NotificationService {
 
     final notificationId = taskId.hashCode.abs() % 0x7FFFFFFF;
 
-    await _notifications.show(notificationId, title, content, details);
+    await _notifications.show(notificationId, title, content, details,
+      payload: 'downloads',
+    );
   }
 
   /// 显示下载完成通知
@@ -117,6 +150,7 @@ class NotificationService {
       messages.downloadCompleted,
       title,
       details,
+      payload: 'completed:$taskId',
     );
   }
 
@@ -148,6 +182,7 @@ class NotificationService {
       messages.downloadFailed,
       '$title: $error',
       details,
+      payload: taskId.startsWith('facebook-share-') ? 'downloads' : 'history',
     );
   }
 

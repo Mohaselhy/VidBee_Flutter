@@ -46,8 +46,11 @@ void main() {
 
       await tester.drag(
         find.descendant(
-          of: find.byType(DownloadsPage),
-          matching: find.byType(Scrollable),
+          of: find.byKey(const PageStorageKey('downloads-list')),
+          matching: find.byWidgetPredicate(
+            (widget) => widget is Scrollable &&
+                widget.axisDirection == AxisDirection.down,
+          ),
         ),
         const Offset(0, -350),
       );
@@ -262,20 +265,20 @@ void main() {
 
           await tester.tap(find.byTooltip('Add URL'));
           await tester.pumpAndSettle();
-          expect(find.byType(AddUrlDialog), findsOneWidget);
-          expect(find.byType(TextField), findsOneWidget);
+          expect(_advancedDialog, findsOneWidget);
+          expect(find.descendant(of: _advancedDialog, matching: find.byType(TextField)), findsOneWidget);
           await tester.enterText(
-            find.byType(TextField),
+            find.descendant(of: _advancedDialog, matching: find.byType(TextField)),
             'https://example.com/video',
           );
           await tester.tap(
             find.descendant(
-              of: find.byType(AddUrlDialog),
+              of: _advancedDialog,
               matching: find.widgetWithText(TextButton, 'Cancel'),
             ),
           );
           await tester.pumpAndSettle();
-          expect(find.byType(AddUrlDialog), findsNothing);
+          expect(_advancedDialog, findsNothing);
           expect(tester.takeException(), isNull);
         }
       }
@@ -377,8 +380,11 @@ void main() {
           if (populated) {
             await tester.drag(
               find.descendant(
-                of: find.byType(DownloadsPage),
-                matching: find.byType(Scrollable),
+                of: find.byKey(const PageStorageKey('downloads-list')),
+          matching: find.byWidgetPredicate(
+            (widget) => widget is Scrollable &&
+                widget.axisDirection == AxisDirection.down,
+          ),
               ),
               const Offset(0, -500),
             );
@@ -475,10 +481,19 @@ Future<_AppHarness> _pumpApp(
   return _AppHarness(container, downloads, history);
 }
 
+Finder get _advancedDialog => find.byWidgetPredicate(
+  (widget) => widget is AddUrlDialog && !widget.inline,
+);
+
 ScrollPosition _scrollPosition(WidgetTester tester, Type pageType) {
   final scrollable = find.descendant(
-    of: find.byType(pageType, skipOffstage: false),
-    matching: find.byType(Scrollable, skipOffstage: false),
+    of: pageType == DownloadsPage
+        ? find.byKey(const PageStorageKey('downloads-list'), skipOffstage: false)
+        : find.byType(pageType, skipOffstage: false),
+    matching: find.byWidgetPredicate(
+      (widget) => widget is Scrollable && widget.axisDirection == AxisDirection.down,
+      skipOffstage: false,
+    ),
     skipOffstage: false,
   );
   return tester.state<ScrollableState>(scrollable.first).position;

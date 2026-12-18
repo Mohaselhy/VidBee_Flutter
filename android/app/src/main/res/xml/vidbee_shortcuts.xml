@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="paste_download"
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutShortLabel="@string/paste_download_short"
+        android:shortcutLongLabel="@string/paste_download_long">
+        <intent
+            android:action="com.vidbee.vidbee_flutter.PASTE_DOWNLOAD"
+            android:targetPackage="com.vidbee.vidbee_flutter"
+            android:targetClass="com.vidbee.vidbee_flutter.MainActivity" />
+    </shortcut>
+</shortcuts>

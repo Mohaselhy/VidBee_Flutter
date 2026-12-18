@@ -77,6 +77,14 @@ class DownloadHistoryDao extends DatabaseAccessor<AppDatabase>
     );
   }
 
+  Future<DownloadTask?> getDownloadHistoryById(String id) async {
+    final query = select(downloadHistory)
+      ..where((table) => table.id.equals(id));
+    final row = await query.getSingleOrNull();
+    if (row == null) return null;
+    return _mapRowsSafely([row]).firstOrNull;
+  }
+
   Future<List<DownloadTask>> getAllDownloadHistory() async {
     final query = select(downloadHistory)
       ..orderBy([

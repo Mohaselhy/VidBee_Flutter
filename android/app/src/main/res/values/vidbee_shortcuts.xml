@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="paste_download_short">Paste &amp; Download</string>
+    <string name="paste_download_long">Paste &amp; Download copied link</string>
+</resources>

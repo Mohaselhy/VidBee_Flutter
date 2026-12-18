@@ -28,16 +28,41 @@ class VidBeePlatformPlugin : FlutterPlugin {
     private val fileOpenerChannel = "com.vidbee.file_opener"
     private lateinit var shareChannel: MethodChannel
     private val pendingSharedTexts = mutableListOf<String>()
+    private lateinit var downloadNavigationChannel: MethodChannel
+    private var pendingDownloadsNavigation = false
+    private lateinit var quickActionChannel: MethodChannel
+    private val pendingQuickActions = mutableListOf<String>()
 
     override fun onAttachedToEngine(binding: FlutterPlugin.FlutterPluginBinding) {
         context = binding.applicationContext
         val messenger = binding.binaryMessenger
+
+        downloadNavigationChannel = channel(messenger, "com.vidbee.download_navigation")
+        downloadNavigationChannel.setMethodCallHandler { call, result ->
+            if (call.method == "takeDownloadsNavigation") {
+                val requested = pendingDownloadsNavigation
+                pendingDownloadsNavigation = false
+                result.success(requested)
+            } else {
+                result.notImplemented()
+            }
+        }
 
         shareChannel = channel(messenger, "com.vidbee.share")
         shareChannel.setMethodCallHandler { call, result ->
             if (call.method == "takeSharedTexts") {
                 result.success(pendingSharedTexts.toList())
                 pendingSharedTexts.clear()
+            } else {
+                result.notImplemented()
+            }
+        }
+
+        quickActionChannel = channel(messenger, "com.vidbee.quick_action")
+        quickActionChannel.setMethodCallHandler { call, result ->
+            if (call.method == "takePasteDownloads") {
+                result.success(pendingQuickActions.toList())
+                pendingQuickActions.clear()
             } else {
                 result.notImplemented()
             }
@@ -91,7 +116,7 @@ class VidBeePlatformPlugin : FlutterPlugin {
                 }
 
                 try {
-                    openFile(filePath)
+                    openFile(filePath, call.argument<Boolean>("preferDefault") == true)
                     result.success(true)
                 } catch (e: IllegalArgumentException) {
                     result.error("FILE_NOT_FOUND", e.message, null)
@@ -138,6 +163,16 @@ class VidBeePlatformPlugin : FlutterPlugin {
 
     private fun channel(messenger: BinaryMessenger, name: String): MethodChannel =
         MethodChannel(messenger, name).also { channels.add(it) }
+
+    fun receiveDownloadsNavigation() {
+        pendingDownloadsNavigation = true
+        downloadNavigationChannel.invokeMethod("downloadsRequested", null)
+    }
+
+    fun receivePasteDownload(text: String) {
+        pendingQuickActions.add(text)
+        quickActionChannel.invokeMethod("pasteDownloadReceived", null)
+    }
 
     fun receiveShare(intent: Intent?) {
         if (intent?.action != Intent.ACTION_SEND || intent.type != "text/plain") return
@@ -205,7 +240,7 @@ class VidBeePlatformPlugin : FlutterPlugin {
     }
 
     // 用 FileProvider 暴露本地文件，并弹出系统「用哪个应用打开」选择器。
-    private fun openFile(filePath: String) {
+    private fun openFile(filePath: String, preferDefault: Boolean = false) {
         val file = File(filePath)
         if (!file.exists() || !file.isFile) {
             throw IllegalArgumentException("File does not exist: $filePath")
@@ -217,6 +252,12 @@ class VidBeePlatformPlugin : FlutterPlugin {
         val viewIntent = Intent(Intent.ACTION_VIEW).apply {
             setDataAndType(uri, mimeType)
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+
+        if (preferDefault && (mimeType.startsWith("video/") || mimeType.startsWith("audio/"))) {
+            viewIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            context.startActivity(viewIntent)
+            return
         }
 
         val chooser = Intent.createChooser(viewIntent, null).apply {

@@ -50,7 +50,11 @@ android {
     buildTypes {
         release {
             // 使用 release 签名配置
-            signingConfig = signingConfigs.getByName("release")
+            signingConfig = if (file("../key.properties").exists()) {
+                signingConfigs.getByName("release")
+            } else {
+                null // Candidate release APK is signed locally by its owner.
+            }
             // R8 在 2026.07.11.2 开启后导致部分机型「打开即闪退」
             // （youtubedl-android / extractor / 通知插件依赖反射与 native，
             //  keep 规则尚未覆盖全量路径）。紧急回退到关闭混淆；

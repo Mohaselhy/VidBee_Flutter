@@ -1,5 +1,7 @@
 // 添加 URL 对话框
+import 'dart:async';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -13,19 +15,25 @@ import '../../shared/i18n/app_localizations.dart';
 import '../../shared/theme/app_theme.dart';
 
 class AddUrlDialog extends ConsumerStatefulWidget {
-  const AddUrlDialog({super.key, this.initialUrl});
+  const AddUrlDialog({super.key, this.initialUrl, this.inline = false});
 
   final String? initialUrl;
+  final bool inline;
 
   @override
   ConsumerState<AddUrlDialog> createState() => _AddUrlDialogState();
 }
 
-class _AddUrlDialogState extends ConsumerState<AddUrlDialog> {
+class _AddUrlDialogState extends ConsumerState<AddUrlDialog>
+    with AutomaticKeepAliveClientMixin<AddUrlDialog> {
+  @override
+  bool get wantKeepAlive => widget.inline;
+
   late final _urlController = TextEditingController(text: widget.initialUrl);
   bool _isAudioOnly = false;
   bool _isLoading = false;
   bool _isSubmitting = false;
+  bool _quickBusy = false;
   VideoInfo? _videoInfo;
   VideoFormat? _selectedFormat;
   String _defaultVideoQuality = '1080p';
@@ -35,6 +43,62 @@ class _AddUrlDialogState extends ConsumerState<AddUrlDialog> {
   // 解析成功时锁定的 URL；下载时优先使用，避免用户清空输入框后变成 https://
   String? _parsedUrl;
 
+  bool _shortcutScheduled = false;
+  bool _handlingQuickAction = false;
+  static const _shareReturnChannel = MethodChannel('com.vidbee.share_return');
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.inline) {
+      ref.listenManual<QuickDownloadRequest?>(quickPasteRequestProvider, (_, request) {
+        if (request != null) _scheduleQuickAction();
+      }, fireImmediately: true);
+    }
+  }
+
+  void _scheduleQuickAction() {
+    if (_shortcutScheduled || _handlingQuickAction || !widget.inline || _quickBusy) return;
+    _shortcutScheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _shortcutScheduled = false;
+      if (!mounted || _quickBusy || _handlingQuickAction) return;
+      final request = ref.read(quickPasteRequestProvider);
+      if (request == null) return;
+      _handlingQuickAction = true;
+      FocusScope.of(context).unfocus();
+      _urlController.clear();
+      setState(_clearParsedResult);
+      final url = extractVideoUrl(request.text);
+      if (url == null) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(AppLocalizations.of(context)!.sharedUrlMissing)),
+        );
+        _finishQuickAction();
+        return;
+      }
+      _urlController.value = TextEditingValue(
+        text: url,
+        selection: TextSelection.collapsed(offset: url.length),
+      );
+      unawaited(_runQuickAction(request));
+    });
+    WidgetsBinding.instance.ensureVisualUpdate();
+  }
+
+  Future<void> _runQuickAction(QuickDownloadRequest request) async {
+    try {
+      await _quickDownload(returnToSource: request.returnToSource);
+    } finally {
+      if (mounted) _finishQuickAction();
+    }
+  }
+
+  void _finishQuickAction() {
+    _handlingQuickAction = false;
+    ref.read(quickPasteRequestProvider.notifier).state = null;
+  }
+
   @override
   void dispose() {
     _urlController.dispose();
@@ -43,6 +107,8 @@ class _AddUrlDialogState extends ConsumerState<AddUrlDialog> {
 
   @override
   Widget build(BuildContext context) {
+    super.build(context);
+    if (widget.inline) return _buildQuickDownload(context);
     final videoInfo = _videoInfo;
     final loc = AppLocalizations.of(context)!;
     final isGlass = AppTheme.isLiquidGlass(context);
@@ -133,6 +199,176 @@ class _AddUrlDialogState extends ConsumerState<AddUrlDialog> {
           ),
       ],
     );
+  }
+
+  Widget _buildQuickDownload(BuildContext context) {
+    final loc = AppLocalizations.of(context)!;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        TextField(
+          key: const ValueKey('quick-download-url'),
+          controller: _urlController,
+          enabled: !_quickBusy,
+          keyboardType: TextInputType.text,
+          textInputAction: TextInputAction.go,
+          autocorrect: false,
+          enableSuggestions: true,
+          onTap: _offerCopiedUrl,
+          maxLines: 1,
+          onChanged: (_) => _invalidateParsedResultIfNeeded(),
+          onSubmitted: (_) => _quickDownload(),
+          decoration: InputDecoration(
+            hintText: loc.pasteUrl,
+            border: const OutlineInputBorder(),
+            prefixIcon: const Icon(Icons.link_outlined),
+            suffixIcon: IconButton(
+              tooltip: loc.pasteUrl,
+              onPressed: _quickBusy ? null : _pasteQuickUrl,
+              icon: const Icon(Icons.content_paste_rounded),
+            ),
+          ),
+        ),
+        const SizedBox(height: 12),
+        FilledButton.icon(
+          key: const ValueKey('quick-download-button'),
+          style: FilledButton.styleFrom(
+            textStyle: const TextStyle(
+              inherit: false,
+              fontSize: 14,
+              fontWeight: FontWeight.w600,
+            ),
+            animationDuration: Duration.zero,
+          ),
+          onPressed: _quickBusy ? null : _quickDownload,
+          icon: _quickBusy
+              ? const SizedBox(
+                  width: 18,
+                  height: 18,
+                  child: CircularProgressIndicator(strokeWidth: 2),
+                )
+              : const Icon(Icons.download_rounded),
+          label: Text(_quickBusy ? loc.parsingVideo : loc.download),
+        ),
+      ],
+    );
+  }
+
+  Future<void> _offerCopiedUrl() async {
+    if (_quickBusy || _urlController.text.isNotEmpty) return;
+    try {
+      final data = await Clipboard.getData(Clipboard.kTextPlain);
+      if (!mounted || _quickBusy || _urlController.text.isNotEmpty) return;
+      final url = extractVideoUrl(data?.text ?? '');
+      if (url == null) return;
+      _urlController.value = TextEditingValue(
+        text: url,
+        selection: TextSelection.collapsed(offset: url.length),
+      );
+      _invalidateParsedResultIfNeeded();
+    } catch (error) {
+      AppLogger.debug('Clipboard suggestion unavailable: $error');
+    }
+  }
+
+  Future<void> _pasteQuickUrl() async {
+    final data = await Clipboard.getData(Clipboard.kTextPlain);
+    if (!mounted || _quickBusy || data?.text == null) return;
+    final text = data!.text!.trim();
+    if (text.isEmpty) return;
+    final url = extractVideoUrl(text) ?? text;
+    _urlController.value = TextEditingValue(
+      text: url,
+      selection: TextSelection.collapsed(offset: url.length),
+    );
+    _invalidateParsedResultIfNeeded();
+  }
+
+  Future<void> _quickDownload({bool returnToSource = false}) async {
+    if (_quickBusy || _urlController.text.trim().isEmpty) return;
+    final background = ref.read(backgroundDownloadServiceProvider);
+    final lease = 'quick-parse-${identityHashCode(this)}';
+    FocusScope.of(context).unfocus();
+    setState(() {
+      _quickBusy = true;
+      _clearParsedResult();
+    });
+    StreamSubscription<void>? timeout;
+    var timedOut = false;
+    var returned = false;
+    try {
+      // Start while the user is still in the app; downloads use the same
+      // service, so its wake lock is retained through the queue handoff.
+      timeout = background.timeouts.listen((_) => timedOut = true);
+      await background.acquire(lease);
+      if (!mounted) return;
+      if (!await _ensureStoragePermission() || !mounted || timedOut) return;
+      if (returnToSource) {
+        // The native foreground service and wake lock have been acquired.
+        // Keep the activity available if Android cannot return to the source.
+        try {
+          returned = await _shareReturnChannel.invokeMethod<bool>('returnToSource') ?? false;
+        } catch (error) {
+          AppLogger.debug('Automatic return unavailable: $error');
+        }
+      }
+      await _parseUrl();
+      if (!mounted) return;
+      if (timedOut) {
+        if (returned) await _notifyShareFailure();
+        return;
+      }
+      final videoInfo = _videoInfo;
+      if (videoInfo != null) {
+        await _startDownload(videoInfo, _selectedFormat);
+      } else if (returned) {
+        await _notifyShareFailure();
+      }
+    } catch (error, stackTrace) {
+      AppLogger.error('Quick download failed', error, stackTrace);
+      if (!mounted) return;
+      if (returned) await _notifyShareFailure();
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(AppLocalizations.of(context)!.downloadFailed)),
+      );
+    } finally {
+      // The broadcast subscription has no asynchronous cancellation work.
+      // Never hold the UI busy while a platform cleanup is pending.
+      unawaited(timeout?.cancel());
+      final cleanup = background.release(lease);
+      if (mounted) {
+        setState(() {
+          _quickBusy = false;
+          _isLoading = false;
+        });
+        if (ref.read(quickPasteRequestProvider) != null) {
+          _scheduleQuickAction();
+        }
+      }
+      try {
+        await cleanup;
+      } catch (error, stackTrace) {
+        AppLogger.error('Quick preparation cleanup failed', error, stackTrace);
+      }
+    }
+  }
+
+  Future<void> _notifyShareFailure() async {
+    try {
+      final notifications = ref.read(notificationServiceProvider);
+      final message = AppLocalizations.of(context)!.parseFailedDefault;
+      final prefs = await SharedPreferences.getInstance();
+      if (!(prefs.getBool('enable_notification') ?? true)) return;
+      await notifications.showDownloadError(
+        taskId: 'facebook-share-${DateTime.now().microsecondsSinceEpoch}',
+        title: 'Facebook',
+        error: message,
+      );
+    } catch (error, stackTrace) {
+      AppLogger.error('Could not notify shared download failure', error, stackTrace);
+    }
   }
 
   Widget _buildVideoPreview(VideoInfo videoInfo) {
@@ -497,31 +733,33 @@ class _AddUrlDialogState extends ConsumerState<AddUrlDialog> {
     }
   }
 
+  Future<bool> _ensureStoragePermission() async {
+    final hasPermission =
+        await PermissionHelper.checkManageExternalStoragePermission();
+    if (!mounted) return false;
+    if (hasPermission) return true;
+    final loc = AppLocalizations.of(context)!;
+    await PermissionHelper.showPermissionDialog(
+      context,
+      title: loc.needStoragePermission,
+      message: loc.storagePermissionMessage,
+      onGranted: () async {
+        await PermissionHelper.openManageExternalStorageSettings();
+      },
+    );
+    return false;
+  }
+
   Future<void> _enqueueDownload(
     VideoInfo videoInfo,
     VideoFormat? selectedFormat,
   ) async {
     final isAudioOnly = _isAudioOnly;
-    // 先检查是否有管理存储权限
-    final hasPermission =
-        await PermissionHelper.checkManageExternalStoragePermission();
-    if (!mounted ||
+    if (!await _ensureStoragePermission() ||
+        !mounted ||
         _videoInfo != videoInfo ||
         _selectedFormat != selectedFormat ||
         _isAudioOnly != isAudioOnly) {
-      return;
-    }
-    if (!hasPermission) {
-      final loc = AppLocalizations.of(context)!;
-      // 如果没有权限，提示用户去设置
-      await PermissionHelper.showPermissionDialog(
-        context,
-        title: loc.needStoragePermission,
-        message: loc.storagePermissionMessage,
-        onGranted: () async {
-          await PermissionHelper.openManageExternalStorageSettings();
-        },
-      );
       return;
     }
 
@@ -563,6 +801,16 @@ class _AddUrlDialogState extends ConsumerState<AddUrlDialog> {
       fileSize: selectedFormat?.filesize ?? selectedFormat?.filesizeApprox,
       downloadPath: downloadPath,
     );
+
+    if (mounted && widget.inline) {
+      ref.read(downloadTasksProvider.notifier).state = downloadService
+          .getAllTasks();
+      setState(() {
+        _urlController.clear();
+        _clearParsedResult();
+      });
+      return;
+    }
 
     if (mounted && ModalRoute.of(context)?.isCurrent == true) {
       // 刷新任务列表

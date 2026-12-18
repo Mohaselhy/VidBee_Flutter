@@ -11,11 +11,12 @@ class FileOpener {
   /// 打开 [filePath] 指向的本地文件。
   ///
   /// 成功返回 `true`；文件不存在或无可用应用时返回 `false`。
-  static Future<bool> openFile(String filePath) async {
+  static Future<bool> openFile(String filePath, {bool preferDefault = false}) async {
     if (filePath.isEmpty) return false;
     try {
       final result = await _channel.invokeMethod<bool>('openFile', {
         'filePath': filePath,
+        if (preferDefault) 'preferDefault': true,
       });
       return result ?? true;
     } on PlatformException catch (e) {
