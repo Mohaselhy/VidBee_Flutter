@@ -110,7 +110,7 @@ class _DownloadsPageState extends ConsumerState<DownloadsPage> {
 
   @override
   Widget build(BuildContext context) {
-    ref.listen<String?>(quickPasteRequestProvider, (_, request) {
+    ref.listen<QuickDownloadRequest?>(quickPasteRequestProvider, (_, request) {
       if (request == null) return;
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted && _scrollController.hasClients) {
