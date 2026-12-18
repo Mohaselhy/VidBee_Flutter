@@ -47,7 +47,10 @@ void main() {
       await tester.drag(
         find.descendant(
           of: find.byKey(const PageStorageKey('downloads-list')),
-          matching: find.byType(Scrollable),
+          matching: find.byWidgetPredicate(
+            (widget) => widget is Scrollable &&
+                widget.axisDirection == AxisDirection.down,
+          ),
         ),
         const Offset(0, -350),
       );
@@ -378,7 +381,10 @@ void main() {
             await tester.drag(
               find.descendant(
                 of: find.byKey(const PageStorageKey('downloads-list')),
-          matching: find.byType(Scrollable),
+          matching: find.byWidgetPredicate(
+            (widget) => widget is Scrollable &&
+                widget.axisDirection == AxisDirection.down,
+          ),
               ),
               const Offset(0, -500),
             );
@@ -484,7 +490,10 @@ ScrollPosition _scrollPosition(WidgetTester tester, Type pageType) {
     of: pageType == DownloadsPage
         ? find.byKey(const PageStorageKey('downloads-list'), skipOffstage: false)
         : find.byType(pageType, skipOffstage: false),
-    matching: find.byType(Scrollable, skipOffstage: false),
+    matching: find.byWidgetPredicate(
+      (widget) => widget is Scrollable && widget.axisDirection == AxisDirection.down,
+      skipOffstage: false,
+    ),
     skipOffstage: false,
   );
   return tester.state<ScrollableState>(scrollable.first).position;
