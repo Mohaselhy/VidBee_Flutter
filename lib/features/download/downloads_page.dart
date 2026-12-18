@@ -9,7 +9,7 @@ import '../../shared/i18n/app_localizations.dart';
 import '../../shared/theme/app_theme.dart';
 import '../../shared/widgets/glass_widgets.dart';
 import '../../shared/widgets/task_widgets.dart';
-import '../../shared/widgets/workspace_widgets.dart';
+import 'add_url_dialog.dart';
 
 class DownloadsPage extends ConsumerStatefulWidget {
   const DownloadsPage({super.key, required this.onAddUrl});
@@ -128,159 +128,55 @@ class _DownloadsPageState extends ConsumerState<DownloadsPage> {
       label: Text(loc.startQueue),
     );
 
-    if (isGlass) {
-      final activeCount = tasks
-          .where(
-            (task) =>
-                task.status == DownloadStatus.pending ||
-                task.status == DownloadStatus.downloading ||
-                task.status == DownloadStatus.processing,
-          )
-          .length;
-      return ListView.builder(
-        key: const PageStorageKey('downloads-list'),
-        controller: _scrollController,
-        padding: EdgeInsets.only(
-          bottom: 24 + MediaQuery.paddingOf(context).bottom,
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
+          child: AddUrlDialog(inline: true),
         ),
-        itemCount: tasks.length + 1,
-        itemBuilder: (context, index) {
-          if (index == 0) {
-            return Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                WorkspaceHeading(
-                  title: loc.downloadWorkspace,
-                  description: loc.downloadWorkspaceDescription,
-                ),
-                Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 24),
-                  child: tasks.isEmpty
-                      ? WorkspaceEmptyState(
-                          icon: Icons.file_download_outlined,
-                          title: loc.readyToDownload,
-                          description: loc.readyToDownloadDescription,
-                          action: FilledButton.icon(
-                            onPressed: widget.onAddUrl,
-                            icon: const Icon(Icons.add_rounded),
-                            label: Text(loc.addDownload),
-                          ),
-                        )
-                      : GlassSurface(
-                          borderRadius: 24,
-                          child: InkWell(
-                            onTap: widget.onAddUrl,
-                            borderRadius: BorderRadius.circular(24),
-                            child: Padding(
-                              padding: const EdgeInsets.all(18),
-                              child: Row(
-                                children: [
-                                  Icon(
-                                    Icons.link_rounded,
-                                    color: Theme.of(
-                                      context,
-                                    ).colorScheme.primary,
-                                  ),
-                                  const SizedBox(width: 12),
-                                  Expanded(child: Text(loc.pasteUrl)),
-                                  const SizedBox(width: 8),
-                                  const Icon(Icons.add_circle_outline_rounded),
-                                ],
-                              ),
-                            ),
-                          ),
-                        ),
-                ),
-                if (canStartQueue)
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(24, 12, 24, 0),
-                    child: startQueue,
-                  ),
-                if (tasks.isEmpty)
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(30, 24, 30, 0),
-                    child: Text(
-                      '${loc.supportedSites}\nYouTube  /  Bilibili  /  Vimeo',
-                      textAlign: TextAlign.center,
-                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                        color: Theme.of(context).colorScheme.onSurfaceVariant,
-                        height: 1.8,
-                      ),
-                    ),
-                  )
-                else
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(24, 28, 24, 16),
-                    child: Row(
-                      children: [
-                        Expanded(
-                          child: Text(
-                            loc.activeDownloads,
-                            style: Theme.of(context).textTheme.titleSmall,
-                          ),
-                        ),
-                        const SizedBox(width: 12),
-                        Text(
-                          '$activeCount',
-                          style: Theme.of(context).textTheme.titleSmall,
-                        ),
-                      ],
-                    ),
-                  ),
-              ],
-            );
-          }
-          final task = tasks[index - 1];
-          return Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 24),
-            child: _taskCard(task, loc),
-          );
-        },
-      );
-    }
-
-    if (tasks.isEmpty) {
-      return _buildEmptyState(context, loc);
-    }
-
-    return ListView.builder(
-      key: const PageStorageKey('downloads-list'),
-      controller: _scrollController,
-      padding: const EdgeInsets.all(16),
-      itemCount: tasks.length + (canStartQueue ? 1 : 0),
-      itemBuilder: (context, index) {
-        if (canStartQueue && index == 0) {
-          return Padding(
-            padding: const EdgeInsets.only(bottom: 12),
+        if (canStartQueue)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
             child: startQueue,
-          );
-        }
-        return _taskCard(tasks[canStartQueue ? index - 1 : index], loc);
-      },
-    );
-  }
-
-  Widget _buildEmptyState(BuildContext context, AppLocalizations loc) {
-    return Center(
-      child: Column(
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          Icon(
-            Icons.download_outlined,
-            size: 64,
-            color: Theme.of(context).colorScheme.secondary,
           ),
-          const SizedBox(height: 16),
-          Text(loc.noDownloads, style: Theme.of(context).textTheme.titleMedium),
-          const SizedBox(height: 8),
-          Text(
-            loc.clickToAddDownload,
-            style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-              color: Theme.of(context).colorScheme.onSurfaceVariant,
-            ),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+          child: Text(
+            loc.activeDownloads,
+            style: Theme.of(context).textTheme.titleMedium,
           ),
-        ],
-      ),
+        ),
+        Expanded(
+          child: tasks.isEmpty
+              ? Center(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(
+                        Icons.download_outlined,
+                        size: 48,
+                        color: Theme.of(context).colorScheme.secondary,
+                      ),
+                      const SizedBox(height: 8),
+                      Text(loc.noDownloads),
+                    ],
+                  ),
+                )
+              : ListView.builder(
+                  key: const PageStorageKey('downloads-list'),
+                  controller: _scrollController,
+                  padding: EdgeInsets.fromLTRB(
+                    16,
+                    4,
+                    16,
+                    isGlass ? 24 + MediaQuery.paddingOf(context).bottom : 16,
+                  ),
+                  itemCount: tasks.length,
+                  itemBuilder: (context, index) => _taskCard(tasks[index], loc),
+                ),
+        ),
+      ],
     );
   }
 
