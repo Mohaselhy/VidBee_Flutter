@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../shared/i18n/app_localizations.dart';
 import '../models/models.dart';
 import '../services/services.dart';
+import '../services/background_download_service.dart';
 import '../database/app_database.dart';
 import '../database/download_history_dao.dart';
 
@@ -35,6 +36,10 @@ final historyServiceProvider = Provider<HistoryService>((ref) {
   return service;
 });
 
+final backgroundDownloadServiceProvider = Provider<BackgroundDownloadService>((ref) {
+  return BackgroundDownloadService();
+});
+
 final downloadServiceProvider = Provider<DownloadService>((ref) {
   final ytDlpService = ref.watch(ytDlpServiceProvider);
   final historyService = ref.watch(historyServiceProvider);
@@ -43,6 +48,7 @@ final downloadServiceProvider = Provider<DownloadService>((ref) {
     ytDlpService: ytDlpService,
     historyService: historyService,
     notificationService: notificationService,
+    backgroundDownloadService: ref.watch(backgroundDownloadServiceProvider),
     messages: () => AppLocalizations(Locale(ref.read(languageProvider))),
   );
   ref.onDispose(() => service.dispose());
