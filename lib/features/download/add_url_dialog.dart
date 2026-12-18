@@ -23,7 +23,11 @@ class AddUrlDialog extends ConsumerStatefulWidget {
   ConsumerState<AddUrlDialog> createState() => _AddUrlDialogState();
 }
 
-class _AddUrlDialogState extends ConsumerState<AddUrlDialog> {
+class _AddUrlDialogState extends ConsumerState<AddUrlDialog>
+    with AutomaticKeepAliveClientMixin<AddUrlDialog> {
+  @override
+  bool get wantKeepAlive => widget.inline;
+
   late final _urlController = TextEditingController(text: widget.initialUrl);
   bool _isAudioOnly = false;
   bool _isLoading = false;
@@ -46,6 +50,7 @@ class _AddUrlDialogState extends ConsumerState<AddUrlDialog> {
 
   @override
   Widget build(BuildContext context) {
+    super.build(context);
     if (widget.inline) return _buildQuickDownload(context);
     final videoInfo = _videoInfo;
     final loc = AppLocalizations.of(context)!;
