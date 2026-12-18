@@ -1,5 +1,6 @@
 // 添加 URL 对话框
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -13,9 +14,10 @@ import '../../shared/i18n/app_localizations.dart';
 import '../../shared/theme/app_theme.dart';
 
 class AddUrlDialog extends ConsumerStatefulWidget {
-  const AddUrlDialog({super.key, this.initialUrl});
+  const AddUrlDialog({super.key, this.initialUrl, this.inline = false});
 
   final String? initialUrl;
+  final bool inline;
 
   @override
   ConsumerState<AddUrlDialog> createState() => _AddUrlDialogState();
@@ -26,6 +28,7 @@ class _AddUrlDialogState extends ConsumerState<AddUrlDialog> {
   bool _isAudioOnly = false;
   bool _isLoading = false;
   bool _isSubmitting = false;
+  bool _quickBusy = false;
   VideoInfo? _videoInfo;
   VideoFormat? _selectedFormat;
   String _defaultVideoQuality = '1080p';
@@ -43,6 +46,7 @@ class _AddUrlDialogState extends ConsumerState<AddUrlDialog> {
 
   @override
   Widget build(BuildContext context) {
+    if (widget.inline) return _buildQuickDownload(context);
     final videoInfo = _videoInfo;
     final loc = AppLocalizations.of(context)!;
     final isGlass = AppTheme.isLiquidGlass(context);
@@ -133,6 +137,89 @@ class _AddUrlDialogState extends ConsumerState<AddUrlDialog> {
           ),
       ],
     );
+  }
+
+  Widget _buildQuickDownload(BuildContext context) {
+    final loc = AppLocalizations.of(context)!;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        TextField(
+          controller: _urlController,
+          enabled: !_quickBusy,
+          keyboardType: TextInputType.url,
+          textInputAction: TextInputAction.go,
+          autocorrect: false,
+          enableSuggestions: false,
+          maxLines: 1,
+          onChanged: (_) => _invalidateParsedResultIfNeeded(),
+          onSubmitted: (_) => _quickDownload(),
+          decoration: InputDecoration(
+            hintText: loc.pasteUrl,
+            border: const OutlineInputBorder(),
+            prefixIcon: const Icon(Icons.link_outlined),
+            suffixIcon: IconButton(
+              tooltip: loc.pasteUrl,
+              onPressed: _quickBusy ? null : _pasteQuickUrl,
+              icon: const Icon(Icons.content_paste_rounded),
+            ),
+          ),
+        ),
+        const SizedBox(height: 12),
+        FilledButton.icon(
+          onPressed: _quickBusy ? null : _quickDownload,
+          icon: _quickBusy
+              ? const SizedBox(
+                  width: 18,
+                  height: 18,
+                  child: CircularProgressIndicator(strokeWidth: 2),
+                )
+              : const Icon(Icons.download_rounded),
+          label: Text(_quickBusy ? loc.parsingVideo : loc.download),
+        ),
+      ],
+    );
+  }
+
+  Future<void> _pasteQuickUrl() async {
+    final data = await Clipboard.getData(Clipboard.kTextPlain);
+    if (!mounted || _quickBusy || data?.text == null) return;
+    final text = data!.text!.trim();
+    if (text.isEmpty) return;
+    final url = extractVideoUrl(text) ?? text;
+    _urlController.value = TextEditingValue(
+      text: url,
+      selection: TextSelection.collapsed(offset: url.length),
+    );
+    _invalidateParsedResultIfNeeded();
+  }
+
+  Future<void> _quickDownload() async {
+    if (_quickBusy || _urlController.text.trim().isEmpty) return;
+    FocusScope.of(context).unfocus();
+    setState(() => _quickBusy = true);
+    try {
+      await _parseUrl();
+      if (!mounted) return;
+      final videoInfo = _videoInfo;
+      if (videoInfo != null) {
+        await _startDownload(videoInfo, _selectedFormat);
+      }
+    } catch (error, stackTrace) {
+      AppLogger.error('Quick download failed', error, stackTrace);
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(AppLocalizations.of(context)!.downloadFailed)),
+      );
+    } finally {
+      if (mounted) {
+        setState(() {
+          _quickBusy = false;
+          _isLoading = false;
+        });
+      }
+    }
   }
 
   Widget _buildVideoPreview(VideoInfo videoInfo) {
@@ -563,6 +650,16 @@ class _AddUrlDialogState extends ConsumerState<AddUrlDialog> {
       fileSize: selectedFormat?.filesize ?? selectedFormat?.filesizeApprox,
       downloadPath: downloadPath,
     );
+
+    if (mounted && widget.inline) {
+      ref.read(downloadTasksProvider.notifier).state = downloadService
+          .getAllTasks();
+      setState(() {
+        _urlController.clear();
+        _clearParsedResult();
+      });
+      return;
+    }
 
     if (mounted && ModalRoute.of(context)?.isCurrent == true) {
       // 刷新任务列表
