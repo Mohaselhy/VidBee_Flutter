@@ -202,16 +202,11 @@ class _HomePageState extends ConsumerState<HomePage> {
               _selectPage(1);
             } else if (payload.startsWith('completed:')) {
               final id = payload.substring('completed:'.length);
-              final history = await ref.read(downloadHistoryDaoProvider).getAllDownloadHistory();
+              final task = await ref.read(downloadHistoryDaoProvider).getDownloadHistoryById(id);
               if (!mounted) return;
-              DownloadTask? completed;
-              for (final task in history) {
-                if (task.id == id && task.status == DownloadStatus.completed) {
-                  completed = task;
-                  break;
-                }
-              }
-              final path = completed?.downloadPath;
+              final path = task?.status == DownloadStatus.completed
+                  ? task?.downloadPath
+                  : null;
               if (path != null && path.isNotEmpty &&
                   await FileOpener.openFile(path, preferDefault: true)) {
                 continue;
