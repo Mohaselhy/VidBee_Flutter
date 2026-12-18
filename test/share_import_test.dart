@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -185,7 +186,19 @@ void main() {
 
   testWidgets('tapping empty quick field fills copied URL without overwriting a draft', (tester) async {
     const url = 'https://example.com/copied';
-    await Clipboard.setData(const ClipboardData(text: 'Shared video: $url'));
+    binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      SystemChannels.platform,
+      (call) => SynchronousFuture<Object?>(
+        call.method == 'Clipboard.getData'
+            ? <String, dynamic>{'text': 'Shared video: $url'}
+            : call.method == 'Clipboard.hasStrings'
+                ? <String, dynamic>{'value': true}
+                : null,
+      ),
+    );
+    addTearDown(() => binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      SystemChannels.platform, null,
+    ));
     await pumpApp(tester);
     final field = find.byKey(const ValueKey('quick-download-url'));
     await tester.tap(field);
@@ -195,7 +208,7 @@ void main() {
     await tester.tap(field);
     await tester.pumpAndSettle();
     expect(tester.widget<TextField>(field).controller!.text, 'https://example.com/draft');
-    await Clipboard.setData(const ClipboardData(text: ''));
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('foreground lease starts before slow parsing and lasts until enqueue', (tester) async {
@@ -221,13 +234,19 @@ void main() {
     expect(calls, ['start']);
     expect(extractor.requests, [url]);
     expect(downloads.tasks, isEmpty);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
     gate.complete(_videoInfo);
     await tester.pump();
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
     await tester.pumpAndSettle();
     expect(downloads.tasks.single.url, url);
     expect(calls, ['start', 'stop']);
+    expect(tester.takeException(), isNull);
   });
 
   Future<void> notifyQuickAction(String text) async {
