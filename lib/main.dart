@@ -16,6 +16,8 @@ import 'core/providers/appearance_provider.dart';
 import 'core/providers/service_providers.dart';
 import 'core/services/services.dart';
 import 'core/utils/app_logger.dart';
+import 'core/utils/file_opener.dart';
+import 'core/models/download_task.dart';
 import 'core/utils/permission_helper.dart';
 import 'core/utils/url_utils.dart';
 import 'features/download/download.dart';
@@ -102,6 +104,9 @@ class HomePage extends ConsumerStatefulWidget {
 class _HomePageState extends ConsumerState<HomePage> {
   static const _shareChannel = MethodChannel('com.vidbee.share');
   static const _quickActionChannel = MethodChannel('com.vidbee.quick_action');
+  static const _downloadNavigationChannel = MethodChannel('com.vidbee.download_navigation');
+  StreamSubscription<void>? _notificationTapSubscription;
+  bool _handlingNotificationTaps = false;
   late final Future<void> _settingsReady;
   String? _deferredPasteDownload;
   int _selectedIndex = 0;
@@ -141,6 +146,16 @@ class _HomePageState extends ConsumerState<HomePage> {
             await _receiveQuickAction();
           }
         });
+        _downloadNavigationChannel.setMethodCallHandler((call) async {
+          if (call.method == 'downloadsRequested') {
+            await _receiveDownloadsNavigation();
+          }
+        });
+        _notificationTapSubscription = NotificationService().tapEvents.listen((_) {
+          unawaited(_receiveNotificationTaps());
+        });
+        unawaited(_receiveNotificationTaps());
+        unawaited(_receiveDownloadsNavigation());
         unawaited(_receiveSharedTexts());
         unawaited(_receiveQuickAction());
       });
@@ -152,8 +167,70 @@ class _HomePageState extends ConsumerState<HomePage> {
     if (defaultTargetPlatform == TargetPlatform.android) {
       _shareChannel.setMethodCallHandler(null);
       _quickActionChannel.setMethodCallHandler(null);
+      _downloadNavigationChannel.setMethodCallHandler(null);
     }
+    unawaited(_notificationTapSubscription?.cancel());
     super.dispose();
+  }
+
+  Future<void> _receiveDownloadsNavigation() async {
+    try {
+      final requested = await _downloadNavigationChannel.invokeMethod<bool>(
+        'takeDownloadsNavigation',
+      );
+      if (mounted && requested == true) _selectPage(0);
+    } on MissingPluginException {
+      return;
+    } catch (error, stackTrace) {
+      AppLogger.error('Could not open downloads from notification', error, stackTrace);
+    }
+  }
+
+  Future<void> _receiveNotificationTaps() async {
+    if (_handlingNotificationTaps) return;
+    _handlingNotificationTaps = true;
+    try {
+      while (mounted) {
+        final taps = NotificationService().takePendingTaps();
+        if (taps.isEmpty) break;
+        for (final payload in taps) {
+          if (!mounted) return;
+          try {
+            if (payload == 'downloads') {
+              _selectPage(0);
+            } else if (payload == 'history') {
+              _selectPage(1);
+            } else if (payload.startsWith('completed:')) {
+              final id = payload.substring('completed:'.length);
+              final history = await ref.read(downloadHistoryDaoProvider).getAllDownloadHistory();
+              if (!mounted) return;
+              DownloadTask? completed;
+              for (final task in history) {
+                if (task.id == id && task.status == DownloadStatus.completed) {
+                  completed = task;
+                  break;
+                }
+              }
+              final path = completed?.downloadPath;
+              if (path != null && path.isNotEmpty &&
+                  await FileOpener.openFile(path, preferDefault: true)) {
+                continue;
+              }
+              if (!mounted) return;
+              _selectPage(1);
+              ScaffoldMessenger.of(context).showSnackBar(
+                SnackBar(content: Text(AppLocalizations.of(context)!.fileUnavailable)),
+              );
+            }
+          } catch (error, stackTrace) {
+            AppLogger.error('Could not handle download notification', error, stackTrace);
+            if (mounted) _selectPage(1);
+          }
+        }
+      }
+    } finally {
+      _handlingNotificationTaps = false;
+    }
   }
 
   Future<void> _receiveQuickAction() async {
