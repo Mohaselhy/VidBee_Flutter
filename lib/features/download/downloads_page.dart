@@ -121,6 +121,14 @@ class _DownloadsPageState extends ConsumerState<DownloadsPage> {
               task.status == DownloadStatus.paused,
         );
     final startQueue = FilledButton.tonalIcon(
+      style: FilledButton.styleFrom(
+        textStyle: const TextStyle(
+          inherit: false,
+          fontSize: 14,
+          fontWeight: FontWeight.w600,
+        ),
+        animationDuration: Duration.zero,
+      ),
       onPressed: () => _controlTask(
         ref.read(downloadServiceProvider).startQueue().then((_) => true),
       ),
@@ -128,55 +136,52 @@ class _DownloadsPageState extends ConsumerState<DownloadsPage> {
       label: Text(loc.startQueue),
     );
 
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
-          child: AddUrlDialog(inline: true),
-        ),
-        if (canStartQueue)
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
-            child: startQueue,
-          ),
-        Padding(
-          padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
-          child: Text(
-            loc.activeDownloads,
-            style: Theme.of(context).textTheme.titleMedium,
-          ),
-        ),
-        Expanded(
-          child: tasks.isEmpty
-              ? Center(
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Icon(
-                        Icons.download_outlined,
-                        size: 48,
-                        color: Theme.of(context).colorScheme.secondary,
-                      ),
-                      const SizedBox(height: 8),
-                      Text(loc.noDownloads),
-                    ],
-                  ),
-                )
-              : ListView.builder(
-                  key: const PageStorageKey('downloads-list'),
-                  controller: _scrollController,
-                  padding: EdgeInsets.fromLTRB(
-                    16,
-                    4,
-                    16,
-                    isGlass ? 24 + MediaQuery.paddingOf(context).bottom : 16,
-                  ),
-                  itemCount: tasks.length,
-                  itemBuilder: (context, index) => _taskCard(tasks[index], loc),
+    return ListView.builder(
+      key: const PageStorageKey('downloads-list'),
+      controller: _scrollController,
+      keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+      padding: EdgeInsets.fromLTRB(
+        16,
+        12,
+        16,
+        isGlass ? 24 + MediaQuery.paddingOf(context).bottom : 16,
+      ),
+      itemCount: tasks.length + 1,
+      itemBuilder: (context, index) {
+        if (index > 0) return _taskCard(tasks[index - 1], loc);
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            const AddUrlDialog(inline: true),
+            if (canStartQueue) ...[
+              const SizedBox(height: 8),
+              startQueue,
+            ],
+            const SizedBox(height: 16),
+            Text(
+              loc.activeDownloads,
+              style: Theme.of(context).textTheme.titleMedium,
+            ),
+            const SizedBox(height: 8),
+            if (tasks.isEmpty)
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 32),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(
+                      Icons.download_outlined,
+                      size: 48,
+                      color: Theme.of(context).colorScheme.secondary,
+                    ),
+                    const SizedBox(height: 8),
+                    Text(loc.noDownloads),
+                  ],
                 ),
-        ),
-      ],
+              ),
+          ],
+        );
+      },
     );
   }
 
